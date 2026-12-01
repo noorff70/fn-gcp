@@ -40,7 +40,7 @@
                                        └─► Cloud SQL user "fruit" password
  sql/inventory-mysql.sql ── cp ──► bucket gs://fn-fruits-sql ── gcloud sql import ──► Cloud SQL instance $SQL
                                                 (read by the instance's own service account)      └─ database "inventory"
- Cloud Shell ── gcloud sql connect (allows Cloud Shell's IP for 5 min) ──► mysql> SELECT ...
+ Cloud Shell ── gcloud sql connect (starts the Cloud SQL Auth Proxy) ──► mysql> SELECT ...
 ```
 
 ## Who does what
@@ -51,7 +51,7 @@
 | 2–4 | You | Owner (includes `cloudsql.admin`) | instance | Create the instance, database and user |
 | 3 | You | Owner (includes `secretmanager.admin`) | secret | Create the secret and read it back |
 | 5 | **Instance service account** (`p…-…@gcp-sa-cloud-sql.iam.gserviceaccount.com`, Google-managed, one per instance) | `storage.objectViewer` | **bucket** `fn-fruits-sql` only | Cloud SQL reads the `.sql` file itself. Your Owner role is not used for that. |
-| 6 | You, in Cloud Shell | Owner + the MySQL user `fruit` | instance | `gcloud sql connect` allows Cloud Shell's IP for 5 minutes, then you log in with the password |
+| 6 | You, in Cloud Shell | Owner + the MySQL user `fruit` | instance | `gcloud sql connect` starts the Auth Proxy (IAM), then you log in to MySQL with the password |
 | Day 8 | `fruit-run-sa` | `cloudsql.client` + `secretmanager.secretAccessor` | project / secret | Cloud Run connects to the database and reads the password |
 
 **Two different kinds of login, a classic exam point:**
@@ -91,8 +91,9 @@ git check-ignore -v private\fruit-db-pass.txt                # must print: .giti
 
 Write the ledger row first (use the real name from `$SQL`), then:
 ```powershell
-gcloud sql instances create $SQL --database-version=MYSQL_8_0 --edition=ENTERPRISE --tier=db-f1-micro --region=us-central1 --availability-type=ZONAL --storage-type=SSD --storage-size=10GB --no-storage-auto-increase --no-backup "--labels=course=ace,week=4"
+gcloud sql instances create $SQL --database-version=MYSQL_8_0 --edition=ENTERPRISE --tier=db-f1-micro --region=us-central1 --availability-type=ZONAL --storage-type=SSD --storage-size=10GB --no-storage-auto-increase --no-backup
 ```
+- **No `--labels` here (seen 2026-11-30):** gcloud 593 has no labels flag for `sql instances create` or `patch` ("unrecognized arguments"). Cloud SQL calls them *user labels*. You set them in the console, the API or Terraform instead. Nothing is created when gcloud rejects a flag.
 While it's being created, do **Step 3** in a second PowerShell window (set `$SQL` and `$B` there too). Then check:
 ```powershell
 gcloud sql instances describe $SQL --format="yaml(name,state,databaseVersion,settings.edition,settings.tier,settings.availabilityType,ipAddresses,serviceAccountEmailAddress,settings.ipConfiguration.authorizedNetworks)"
@@ -127,13 +128,14 @@ Exam facts:
 When the instance is `RUNNABLE`. Write the ledger rows first (they go with the instance, but list them anyway), then:
 ```powershell
 gcloud sql databases create inventory --instance=$SQL
-gcloud sql users create fruit --instance=$SQL --host=% --password=(Get-Content -Raw private\fruit-db-pass.txt)
+$pw = Get-Content -Raw private\fruit-db-pass.txt; gcloud sql users create fruit --instance=$SQL --host=% "--password=$pw"; Remove-Variable pw
 gcloud sql databases list --instance=$SQL
 gcloud sql users list --instance=$SQL
 ```
 - `--host=%` means `fruit` may log in from any host. That's safe here because the network path is already closed (no authorized networks). Every connection comes through the proxy or connector.
 - `users list` also shows `root` and Google's own `cloudsqlxxx` users. Leave those alone.
-- The `--password=(...)` expression is stored in your PowerShell history as the expression text, not the password itself.
+- **Gotcha (seen 2026-11-30):** `--password=(Get-Content ...)` **without quotes** is split by PowerShell into two arguments. gcloud then fails with `unrecognized arguments: <the password>` and **prints the password**. Always use `"--password=$pw"` in quotes. If it ever leaks, **rotate**: generate a new password (Step 1), `gcloud secrets versions add fruit-db-pass --data-file=private\fruit-db-pass.txt`, then `gcloud secrets versions destroy 1 --secret=fruit-db-pass`.
+- PowerShell history stores `"--password=$pw"` as text, not the password itself.
 
 ## Step 5 – Import the data from Cloud Storage
 
@@ -157,19 +159,17 @@ Exam facts:
 
 ## Step 6 – Query it from Cloud Shell
 
-Cloud Shell already has the `mysql` client. Your PC doesn't need one.
+Cloud Shell already has the `mysql` client and `cloud-sql-proxy`. Your PC doesn't need either. The password is read **from Secret Manager**, so nothing is copied, pasted or shown.
 
-1. Copy the password to your clipboard on your PC (it isn't printed):
-   ```powershell
-   Get-Content -Raw private\fruit-db-pass.txt | Set-Clipboard
-   ```
-2. Open **Cloud Shell** in the console and run (replace `1130` with your date):
+1. Open **Cloud Shell** in the console and run (replace `1130` with your date):
    ```bash
    gcloud config set project fn-fruits
-   gcloud sql connect fruit-sql-1130 --user=fruit --database=inventory
+   cloud-sql-proxy fn-fruits:us-central1:fruit-sql-1130 --port 3306 &
+   mysql -h 127.0.0.1 -u fruit -p"$(gcloud secrets versions access latest --secret=fruit-db-pass)" inventory
    ```
-   Paste the password at the `Enter password:` prompt. Nothing is shown while you paste; that's normal.
-3. At the `mysql>` prompt:
+   - The proxy runs in the background (`&`) and listens on `127.0.0.1:3306`. `mysql` connects to it and opens the database `inventory` directly.
+   - MySQL warns that a password on the command line can be insecure. The value comes from `$(...)` and is never shown, so that's acceptable for this lab.
+2. At the `mysql>` prompt:
    ```sql
    SHOW TABLES;
    SELECT f.fruit_name, t.fruit_type_name, l.location_name, p.price
@@ -180,9 +180,15 @@ Cloud Shell already has the `mysql` client. Your PC doesn't need one.
    ORDER BY p.price;
    ```
    Expect 4 rows: Gala, Golden Delicious and Red Delicious at Costco and Food Basic.
-4. Leave with `exit`. Then clear your PC's clipboard: `Set-Clipboard -Value " "`.
+3. Leave with `exit`, then stop the proxy with `kill %1`.
 
-- `gcloud sql connect` adds Cloud Shell's IP to the **authorized networks for 5 minutes**, then connects with the normal `mysql` client.
+**Gotchas (seen 2026-12-01). These leaked the password twice, which forced two rotations:**
+- `USE inventory;` typed at the **bash** prompt gives "command not found". SQL only works at `mysql>`.
+- With `gcloud sql connect fruit-sql-1130 --user=fruit` you have to paste the password into a **hidden** prompt. A failed paste gives `ERROR 1045 Access denied`, and pasting again at the **bash** prompt prints the password in your history. If that happens: rotate (new password → `gcloud secrets versions add` → `versions destroy <old>` → `gcloud sql users set-password fruit --instance=$SQL --host=% "--password=$pw"`), then run `history -c && history -w && clear` in Cloud Shell.
+- `gcloud sql connect ... --database=inventory` fails for MySQL ("only valid for PostgreSQL or SQL Server instances").
+
+Exam facts:
+- `gcloud sql connect` (seen 2026-12-01) starts the **Cloud SQL Auth Proxy** on `127.0.0.1:<port>` and points the `mysql` client at it. It authenticates with IAM and encrypts with TLS, and no IP is added to the authorized networks. (Older gcloud versions instead added your IP to the authorized networks for 5 minutes. You may still see that in exam material.)
 - **No-client alternative:** the console's **Cloud SQL → your instance → Cloud SQL Studio** runs queries in the browser.
 
 ## Step 7 – Backup, delete a row, restore
@@ -193,7 +199,7 @@ gcloud sql backups list --instance=$SQL --format="table(id,windowStartTime,type,
 $BID = gcloud sql backups list --instance=$SQL --limit=1 --format="value(id)"
 $BID
 ```
-In Cloud Shell (connect again as in Step 6), delete a row and check it's gone:
+In Cloud Shell, connect again as in Step 6 (if the proxy is still running from before, skip the `cloud-sql-proxy` line). Delete a row and check it's gone:
 ```sql
 DELETE FROM fruit_type_location WHERE fruit_type_location_id = 4;
 SELECT COUNT(*) FROM fruit_type_location;       -- 3
@@ -204,7 +210,7 @@ Restore the backup over the same instance. It takes a few minutes, and the insta
 gcloud sql backups restore $BID --restore-instance=$SQL --quiet
 gcloud sql operations list --instance=$SQL --limit=2
 ```
-Connect once more: `SELECT COUNT(*) FROM fruit_type_location;` should be **4** again.
+Connect once more (the restore restarted the instance, so stop the old proxy with `kill %1` and start it again first): `SELECT COUNT(*) FROM fruit_type_location;` should be **4** again.
 
 Exam facts:
 - A restore overwrites the **whole instance**, not one table or row. To get back a single row safely, restore to a **different** instance (`--restore-instance=OTHER`) and copy the row over.
