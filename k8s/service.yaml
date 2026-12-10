@@ -1,0 +1,17 @@
+# Day 10: expose the fruit pods on a public IP.
+# type LoadBalancer on GKE = an external passthrough Network Load Balancer (layer 4).
+# Delete this Service BEFORE the cluster, or its load balancer can be left behind.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fruit
+  labels:
+    app: fruit
+spec:
+  type: LoadBalancer
+  selector:
+    app: fruit                   # send traffic to pods with this label
+  ports:
+    - name: http
+      port: 80                   # the load balancer's port
+      targetPort: 8080           # the container's port

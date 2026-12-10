@@ -1,0 +1,50 @@
+# Day 10: the fruit app on GKE Autopilot.
+# Apply with: kubectl apply -f k8s\deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fruit
+  labels:
+    app: fruit
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: fruit                 # the Deployment owns pods with this label
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1                # at most 1 extra pod during an update
+      maxUnavailable: 0          # never drop below the desired count
+  template:
+    metadata:
+      labels:
+        app: fruit               # must match the selector above
+    spec:
+      containers:
+        - name: fruit
+          image: us-central1-docker.pkg.dev/fn-fruits/fruit-repo/fruit:v1
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_VERSION  # shown by GET /health
+              value: v1
+          resources:             # Autopilot bills for requests; limits = requests
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 250m
+              memory: 512Mi
+          readinessProbe:        # not ready = no traffic from the Service
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:         # failing = container restarted
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
