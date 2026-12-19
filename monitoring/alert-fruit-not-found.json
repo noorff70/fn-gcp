@@ -1,0 +1,26 @@
+{
+  "displayName": "Fruit: many fruits not found",
+  "documentation": {
+    "content": "More than 5 requests in 5 minutes asked for a fruit that does not exist. Check the fruit_not_found entries in Logs Explorer.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "fruit_not_found > 5 in 5 minutes",
+      "conditionThreshold": {
+        "filter": "resource.type = \"cloud_run_revision\" AND metric.type = \"logging.googleapis.com/user/fruit_not_found\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 5,
+        "duration": "0s"
+      }
+    }
+  ]
+}
