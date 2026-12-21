@@ -169,9 +169,11 @@ gcloud logging read "resource.type=cloud_run_revision AND httpRequest.status=404
 
 **Query the copies.** BigQuery (the table can take a few minutes to appear):
 ```powershell
-bq ls fn-fruits:logs_ds
+bq ls --format=json fn-fruits:logs_ds
 bq --project_id=fn-fruits query --use_legacy_sql=false "SELECT jsonPayload.fruit, COUNT(*) AS n FROM logs_ds.run_googleapis_com_stdout GROUP BY 1"
 ```
+- **Where to run `bq`:** in the same local PowerShell window as `gcloud`. `bq` is BigQuery's command-line tool and comes with the Cloud SDK, so it has nothing to do with Cloud SQL. You can also run it in Cloud Shell, or paste just the `SELECT ...` into **BigQuery → SQL workspace** in the console.
+- Keep `--format=json` on `bq ls`. The sink sets the table to expire on 31 Dec 9999, and on Windows plain `bq ls` crashes with `OSError: [Errno 22]` when it tries to show that date. It's only a display bug: the table is fine, and plain `bq ls` works in Cloud Shell.
 Log Analytics, in the console under **Logging → Log Analytics**:
 ```sql
 SELECT severity, JSON_VALUE(json_payload.event) AS event, COUNT(*) AS n
@@ -308,6 +310,17 @@ gcloud storage buckets list --format="value(name)"          # empty
 | One dashboard for several projects | Add the projects to one **metrics scope** |
 | Who deleted the VM? | **Admin Activity** audit log (always on, 400 days) |
 | Who **read** the object in the bucket? | **Data Access** audit log (off by default, except BigQuery) |
+
+**Cloud SQL vs BigQuery:**
+
+| | Cloud SQL | BigQuery |
+|---|---|---|
+| What it is | Managed MySQL, PostgreSQL or SQL Server | Serverless data warehouse |
+| Built for | Transactions (OLTP): the app's reads and writes | Analytics (OLAP): scanning large data |
+| Tool | `gcloud sql ...` and a `mysql` client | `bq` or the BigQuery console |
+| Billing | The instance, while it runs | Storage, plus the bytes each query scans |
+
+Rule of thumb: "analyze logs or large datasets with SQL" means **BigQuery**. "The app's relational database" means **Cloud SQL**.
 
 Roles to know: `roles/logging.viewer` (read logs), `roles/logging.privateLogViewer` (also Data Access logs), `roles/logging.configWriter` (sinks and metrics), `roles/monitoring.viewer`, `roles/monitoring.editor`.
 
