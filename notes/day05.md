@@ -20,7 +20,7 @@
 
 | Item | State |
 |---|---|
-| gcloud | `ace` config → `md.faizul.noor@gmail.com`, `fn-fruits`, `us-central1` |
+| gcloud | `ace` config → `YOUR_ACCOUNT@gmail.com`, `fn-fruits`, `us-central1` |
 | Git | `master` = `fn-fruit/master` = `0c77653`, tagged `v-04`, working tree clean |
 | APIs | `run`, `artifactregistry`, `cloudbuild`, `iam`, `storage` already **enabled** |
 | `fn-fruits` | No Artifact Registry repos, Cloud Run services or buckets. The only service account is the Compute Engine default one, `904127384278-compute@...` (has `roles/editor`; Cloud Build uses it by default). |

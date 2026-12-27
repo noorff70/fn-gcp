@@ -24,7 +24,7 @@
 
 | Item | State |
 |---|---|
-| gcloud | `ace` config → `md.faizul.noor@gmail.com`, `fn-fruits`, `us-central1` |
+| gcloud | `ace` config → `YOUR_ACCOUNT@gmail.com`, `fn-fruits`, `us-central1` |
 | Git | `master` at `e1c30f1` (`GCP- Day 05`), tag `v-05`. **Day 6 isn't committed yet**: `notes/day06.md`, `gcs/`, `loader/`, the ledger change and `Study_Aid_GCP_Architecture.pdf` are untracked or modified. |
 | Day 6 teardown | Verified clean: no functions, Eventarc triggers, Pub/Sub topics or subscriptions, buckets, Artifact Registry repos, Day 6 service accounts or IAM bindings. **The 8 Day 6 ledger rows are still `[ ]`. Tick them.** |
 | `fn-fruits` | 0 VMs, disks, IPs, forwarding rules, Cloud Run services, buckets. Service accounts: only the Compute default and `fn-fruits@appspot...` (App Engine default, appeared with Day 6, free). |

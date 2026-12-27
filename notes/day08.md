@@ -21,7 +21,7 @@
 
 | Item | State |
 |---|---|
-| gcloud | `ace` config → `md.faizul.noor@gmail.com`, `fn-fruits`, `us-central1` |
+| gcloud | `ace` config → `YOUR_ACCOUNT@gmail.com`, `fn-fruits`, `us-central1` |
 | Git | `master` at `dbe7798` (`GCP- Day 07`), tag `v-07`, working tree clean |
 | `fn-fruits` | Clean: 0 Cloud SQL instances, Cloud Run services, secrets, buckets, Artifact Registry repos. Service accounts: only the Compute and App Engine defaults. |
 | APIs | `sqladmin`, `secretmanager`, `run`, `cloudbuild`, `artifactregistry` are all **enabled** |

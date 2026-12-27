@@ -21,7 +21,7 @@
 
 | Item | State |
 |---|---|
-| gcloud | `ace` config → `md.faizul.noor@gmail.com`, `fn-fruits`, `us-central1` / `us-central1-a` |
+| gcloud | `ace` config → `YOUR_ACCOUNT@gmail.com`, `fn-fruits`, `us-central1` / `us-central1-a` |
 | Git | `master` = `fn-fruit/master` = `be77a44`, tagged `v-03`. `scripts/startup-fruit.sh` is on GitHub. |
 | `fn-fruits` | Clean: 0 VMs, disks, snapshots, images, templates, MIGs, health checks, backend services, URL maps, proxies, forwarding rules, static IPs, custom firewall rules |
 | Quotas (us-central1) | CPUs 200 (32 across all regions), in-use IPs 8, forwarding rules 15, health checks 75. Plenty for today. |
