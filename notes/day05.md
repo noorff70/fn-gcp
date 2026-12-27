@@ -293,3 +293,121 @@ gcloud storage buckets list --format="value(name)"              # must be empty
 - Output worth remembering:
 - Gotchas:
 - Teardown checks:
+
+## Questions and answers (added while reviewing, 2026-12-22)
+
+For reading only. The commands here are examples, not steps to run.
+
+### 1. Did we do a Docker authentication?
+
+No. Cloud Build built and pushed the image, so Docker on the PC never contacted Artifact Registry. Every push is authenticated; what changes is **who** pushes.
+
+| | Local build | Cloud Build (what we did) |
+|---|---|---|
+| Command | `docker build`, then `docker push` | `gcloud builds submit` |
+| Built on | Your PC | A temporary Google VM |
+| What leaves the PC | The finished image | The source code |
+| Who pushes | You | The build's **service account** |
+| Docker setup | `gcloud auth configure-docker us-central1-docker.pkg.dev` (once) | None |
+
+- A local `docker build` needs no Google login. Only the **push** (or a pull) does.
+- `configure-docker` doesn't log you in. It tells Docker to ask `gcloud` for a token for that host. Include the region's host, or only the old `gcr.io` hosts are set up.
+- On your own Compute Engine VM, `docker push` also needs `configure-docker`, plus `roles/artifactregistry.writer` and a suitable access scope for the VM's service account.
+- Roles: `roles/artifactregistry.writer` to push, `roles/artifactregistry.reader` to pull.
+
+### 2. What is the best practice for building images?
+
+Let a Git push start the build: `git push` → trigger → Cloud Build (test, build, push) → Artifact Registry → deploy.
+
+- **Traceable:** the image comes from an exact commit. A PC build, or `gcloud builds submit`, can include uncommitted changes.
+- **Safer:** only the pipeline's service account can write to the registry. Give it only the roles it needs.
+- **No JSON keys.** Pipelines outside Google, such as GitHub Actions, use **Workload Identity Federation**.
+- **Tag with the commit** (`$SHORT_SHA`), not only `latest`.
+- **Build once, use the same image everywhere.** Only env vars and secrets differ between test and production.
+
+### 3. Have we used Cloud Build triggers?
+
+No. Every build was started by hand with `gcloud builds submit`.
+
+- A trigger can start on a **push to a branch**, a **new tag**, a **pull request**, a **Pub/Sub message** or a **webhook**. It can also be run manually or on a schedule.
+- `$SHORT_SHA` and `$BRANCH_NAME` are filled in by triggers. They're empty with `gcloud builds submit`.
+- **File filters** skip builds when, say, only `notes/` changed. A trigger can also **require approval**.
+- To deploy to Cloud Run, the build's service account needs `roles/run.admin`, plus `roles/iam.serviceAccountUser` on the service's runtime service account.
+
+### 4. Have we used `waitFor` in the build?
+
+No. Without it, steps run one after another in the order written, so `build` only starts if `test` passes. That's what we want with two steps.
+
+| Setting | The step starts |
+|---|---|
+| No `waitFor` | After **all** earlier steps have succeeded |
+| `waitFor: ["test"]` | As soon as `test` has succeeded |
+| `waitFor: ["-"]` | Immediately, when the build starts |
+
+- Use it to run **independent** steps at the same time, such as tests and a code style check.
+- It refers to a step's `id`, not its `name` (`name` is the container image the step runs in).
+- All steps share the `/workspace` folder, which is how they pass files to each other.
+
+### 5. How do we maintain and delete image versions?
+
+- A **digest** (`fruit@sha256:...`) identifies one exact image and never changes. A **tag** (`fruit:v1`) is a label that can move to another image. The old image then stays **untagged** and still uses paid storage.
+- `--immutable-tags` on the repository stops tags from being moved.
+- Best practice is a **cleanup policy**, which deletes old images automatically. If an image matches both a Delete and a Keep rule, **Keep wins**. Test with `--dry-run` first.
+
+This one deletes images older than 30 days, but always keeps the newest 10:
+```json
+[
+  {"name": "delete-old", "action": {"type": "Delete"},
+   "condition": {"tagState": "any", "olderThan": "30d"}},
+  {"name": "keep-10", "action": {"type": "Keep"},
+   "mostRecentVersions": {"keepCount": 10}}
+]
+```
+```text
+gcloud artifacts repositories set-cleanup-policies fruit-repo --location=us-central1 --policy=policy.json --dry-run
+```
+By hand (a deleted image can't be restored, so check that nothing uses it):
+```text
+gcloud artifacts docker images list us-central1-docker.pkg.dev/fn-fruits/fruit-repo --include-tags
+gcloud artifacts docker images delete us-central1-docker.pkg.dev/fn-fruits/fruit-repo/fruit:v1 --delete-tags
+```
+- Idle Cloud Run **revisions** with no minimum instances cost nothing, so keep them for rollback. You can't delete a revision that is receiving traffic.
+- For Cloud Storage buckets, the similar feature is **lifecycle rules**.
+
+### 6. Does `--set-env-vars` override the defaults in the code?
+
+Yes, inside the Cloud Run container only. `gcloud` saves the values in the new **revision**, and the app finds them when it starts. Nothing changes on the PC or in the code.
+
+- Order used by `settings.py`: **environment variable → `.env.dev` (PC only) → default in the code**.
+- `--set-env-vars` **replaces the whole list**. `--update-env-vars` changes or adds only the ones you name. With neither flag, the old values are kept.
+- Changing a variable creates a new revision, with no image rebuild.
+- Passwords go in Secret Manager with `--set-secrets` (Day 8).
+
+### 7. What is the difference between a Cloud Run service and a job?
+
+We used both. `fruit` is a **service**. `fruit-job` in the optional Step 8 is a **job** (created and deleted, per the ledger).
+
+| | Service | Job |
+|---|---|---|
+| Purpose | Websites, APIs, webhooks | Batch work: imports, reports, migrations |
+| Starts when | A request or event arrives | You run it, or a schedule does |
+| URL, listens on `$PORT` | Yes | No |
+| Ends when | It doesn't; idle instances scale to zero | The code exits (exit code 0 = success) |
+| Time limit | Up to 60 minutes per request | Up to 7 days per task |
+| Java comparison | Spring Boot web app | Spring Batch run |
+
+- "Run a container every night" means a **job started by Cloud Scheduler**.
+
+### 8. Have we used `roles/run.invoker`?
+
+Yes. It's the permission to **call** a Cloud Run service.
+
+- **Day 5:** `--allow-unauthenticated` gave it to `allUsers`, which made `fruit` public. Step 6 removes it, and calls without a token then get **403**.
+- **Day 6:** `fruit-loader-sa` got it on the `fruit-loader` function only, so Eventarc could call it.
+
+| Question | Answered by |
+|---|---|
+| Who may **call** the service? | `roles/run.invoker`, granted **on the service** |
+| What may the service **do**? | The roles of its **own** service account (`fruit-run-sa`) |
+
+- Service A calls private service B: give A's service account `run.invoker` **on B**. A sends an **identity token**, not an access token.
